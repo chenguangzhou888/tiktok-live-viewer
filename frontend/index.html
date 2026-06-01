@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikTok Live Viewer</title>
+<script src="https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.8/dist/hls.min.js"></script>
+<style>
+  :root {
+    --bg: #0f0f0f;
+    --surface: #1a1a1a;
+    --border: #333;
+    --text: #e0e0e0;
+    --muted: #888;
+    --accent: #fe2c55;
+    --accent-hover: #e8254b;
+    --radius: 10px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px;
+  }
+
+  .container { width: 100%; max-width: 900px; }
+
+  h1 {
+    font-size: 24px;
+    font-weight: 700;
+    text-align: center;
+    margin-bottom: 24px;
+    letter-spacing: -0.5px;
+  }
+
+  /* ---- form ---- */
+  .form-row {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .form-row input {
+    flex: 1 1 200px;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 15px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .form-row input:focus { border-color: var(--accent); }
+  .form-row input::placeholder { color: #555; }
+
+  .form-row button {
+    padding: 12px 28px;
+    border: none;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s;
+    white-space: nowrap;
+  }
+  .form-row button:hover { background: var(--accent-hover); }
+  .form-row button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* ---- status ---- */
+  #status {
+    text-align: center;
+    min-height: 24px;
+    margin-bottom: 12px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  #status.error { color: #ff6b6b; }
+  #status.success { color: #4ecb71; }
+
+  /* ---- player ---- */
+  #player-wrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 9 / 16;
+    max-height: 75vh;
+    background: #000;
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: none;
+    margin-bottom: 12px;
+  }
+  #player-wrapper video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  /* ---- stream info ---- */
+  #stream-info {
+    display: none;
+    padding: 16px;
+    background: var(--surface);
+    border-radius: var(--radius);
+    margin-bottom: 16px;
+  }
+  #stream-info .title { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
+  #stream-info .nickname { color: var(--muted); font-size: 13px; }
+  #stream-info .stats { color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+  /* ---- quality selector ---- */
+  .quality-bar {
+    display: none;
+    gap: 6px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .quality-bar button {
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .quality-bar button.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  /* ---- tips ---- */
+  .tips {
+    margin-top: 32px;
+    padding: 16px;
+    background: var(--surface);
+    border-radius: var(--radius);
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.7;
+  }
+  .tips strong { color: var(--text); }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>TikTok Live Viewer</h1>
+
+  <div class="form-row">
+    <input id="username" type="text" placeholder="TikTok 用户名 (如: khaby.lame)" autofocus>
+    <input id="backend-url" type="text" placeholder="后端地址 (默认: http://127.0.0.1:8000)">
+    <button id="go-btn" onclick="loadStream()">观看直播</button>
+  </div>
+
+  <div id="status"></div>
+
+  <div class="quality-bar" id="quality-bar"></div>
+
+  <div id="player-wrapper">
+    <video id="video" controls autoplay playsinline muted></video>
+  </div>
+
+  <div id="stream-info">
+    <div class="title" id="info-title"></div>
+    <div class="nickname" id="info-nickname"></div>
+    <div class="stats" id="info-stats"></div>
+  </div>
+
+  <div class="tips">
+    <strong>使用说明</strong><br>
+    1. 输入 TikTok 用户名，点击「观看直播」<br>
+    2. 后端地址留空则使用本地 <code>http://127.0.0.1:8000</code><br>
+    3. 如果使用云端部署的后端，填入部署地址（如 <code>https://xxx.onrender.com</code>）<br>
+    4. 云端后端无需额外配置代理，服务器在海外可直接访问 TikTok
+  </div>
+</div>
+
+<script>
+function getApiBase() {
+  return $('backend-url').value.trim() || 'http://127.0.0.1:8000';
+}
+let currentPlayer = null;
+let currentFlvUrls = {};
+let currentHlsUrls = {};
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(msg, cls) {
+  const el = $('status');
+  el.textContent = msg;
+  el.className = cls || '';
+}
+
+async function loadStream() {
+  const username = $('username').value.trim();
+  if (!username) return setStatus('请输入用户名', 'error');
+
+  setStatus('正在连接...', '');
+  $('go-btn').disabled = true;
+  destroyPlayer();
+  hideUI();
+
+  try {
+    const params = new URLSearchParams({ username });
+
+    const resp = await fetch(`${getApiBase()}/api/stream?${params}`);
+    const data = await resp.json();
+
+    if (!data.live || data.error) {
+      setStatus(data.error || '该用户当前未在直播', 'error');
+      return;
+    }
+
+    currentFlvUrls = data.flv_urls || {};
+    currentHlsUrls = data.hls_urls || {};
+
+    // Prefer FLV (TikTok's primary format), fall back to HLS
+    const flvKeys = Object.keys(currentFlvUrls);
+    const hlsKeys = Object.keys(currentHlsUrls);
+
+    if (flvKeys.length === 0 && hlsKeys.length === 0) {
+      return setStatus('未找到可用的直播流地址', 'error');
+    }
+
+    showStreamInfo(data);
+    renderQualityBar(flvKeys, hlsKeys);
+
+    if (flvKeys.length > 0) {
+      playFlv(currentFlvUrls[flvKeys[0]]);
+    } else {
+      playHls(currentHlsUrls[hlsKeys[0]]);
+    }
+
+    setStatus('直播中', 'success');
+  } catch (err) {
+    setStatus(`请求失败: ${err.message}`, 'error');
+  } finally {
+    $('go-btn').disabled = false;
+  }
+}
+
+function destroyPlayer() {
+  if (currentPlayer) {
+    try { currentPlayer.destroy(); } catch (_) {}
+    currentPlayer = null;
+  }
+  const video = $('video');
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+}
+
+function hideUI() {
+  $('player-wrapper').style.display = 'none';
+  $('stream-info').style.display = 'none';
+  $('quality-bar').style.display = 'none';
+}
+
+function showStreamInfo(data) {
+  $('stream-info').style.display = 'block';
+  $('info-title').textContent = data.title || '(无标题)';
+  $('info-nickname').textContent = data.nickname
+    ? `@${data.nickname}`
+    : '';
+  if (data.viewer_count) {
+    $('info-stats').textContent = `${data.viewer_count.toLocaleString()} 人观看`;
+  } else {
+    $('info-stats').textContent = '';
+  }
+}
+
+function renderQualityBar(flvKeys, hlsKeys) {
+  const bar = $('quality-bar');
+  bar.innerHTML = '';
+  if (flvKeys.length + hlsKeys.length <= 1) return;
+
+  bar.style.display = 'flex';
+  flvKeys.forEach((k, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = `FLV ${k}`;
+    btn.className = i === 0 ? 'active' : '';
+    btn.onclick = () => {
+      bar.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      destroyPlayer();
+      playFlv(currentFlvUrls[k]);
+    };
+    bar.appendChild(btn);
+  });
+  hlsKeys.forEach((k, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = `HLS ${k}`;
+    btn.onclick = () => {
+      bar.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      destroyPlayer();
+      playHls(currentHlsUrls[k]);
+    };
+    bar.appendChild(btn);
+  });
+}
+
+function playFlv(url) {
+  const wrapper = $('player-wrapper');
+  const video = $('video');
+  wrapper.style.display = 'block';
+
+  if (flvjs.isSupported()) {
+    const player = flvjs.createPlayer({
+      type: 'flv',
+      url: url,
+      isLive: true,
+      enableStashBuffer: false,
+      stashInitialSize: 128,
+    });
+    player.attachMediaElement(video);
+    player.load();
+    player.play().catch(() => {});
+    currentPlayer = player;
+  } else {
+    // Fallback: use <video> directly (some browsers handle FLV natively, rare)
+    video.src = url;
+    video.play().catch(() => {});
+  }
+
+  // Recovery: if playback fails, try via backend proxy
+  video.onerror = () => {
+    console.warn('Direct FLV playback failed, trying backend proxy...');
+    const proxyUrl = `${getApiBase()}/api/proxy_stream?url=${encodeURIComponent(url)}`;
+    if (currentPlayer) { destroyPlayer(); }
+    video.src = proxyUrl;
+    video.play().catch(() => {});
+  };
+}
+
+function playHls(url) {
+  const wrapper = $('player-wrapper');
+  const video = $('video');
+  wrapper.style.display = 'block';
+
+  if (Hls.isSupported()) {
+    const hls = new Hls({
+      liveSyncDuration: 5,
+      liveMaxLatencyDuration: 10,
+      enableWorker: true,
+    });
+    hls.loadSource(url);
+    hls.attachMedia(video);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      video.play().catch(() => {});
+    });
+    currentPlayer = hls;
+  } else {
+    video.src = url;
+    video.play().catch(() => {});
+  }
+}
+
+// Enter key submits
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') loadStream();
+});
+</script>
+</body>
+</html>
